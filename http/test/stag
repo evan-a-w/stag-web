@@ -1,0 +1,1 @@
+(test (name http_test) (libraries http))

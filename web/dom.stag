@@ -1,0 +1,11 @@
+type node
+
+external root : string -> node = "stagWebRoot" [@@js]
+external text : node -> string -> unit = "stagWebText" [@@js]
+
+external button : node -> string -> (unit -> unit) -> unit = "stagWebButton"
+  [@@js]
+
+external group : node -> node = "stagWebGroup" [@@js]
+external remove : node -> unit = "stagWebRemove" [@@js]
+external finish : node -> unit = "stagWebFinish" [@@js]

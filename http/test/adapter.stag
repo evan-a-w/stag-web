@@ -1,0 +1,42 @@
+module Adapter = Http.Rpc_transport
+
+module U = Rpc.Unary
+
+let%expect_test "HTTP preserves RPC status, opaque body bytes and cancellation" =
+  let service : U.transport =
+    fun path body reply ->
+      (match path with
+       | "/echo" -> reply (Ok body)
+       | "/reject" -> reply (Error (U.Rejected "rejected"))
+       | "/pending" -> ()
+       | _ -> reply (Error U.Unknown_endpoint));
+      fun (_ : unit) -> print_endline "cancel"
+  in
+  let send = Adapter.client (Adapter.server service) in
+  let bytes =
+    Core.String.of_list [Core.Char.of_code_exn 0; Core.Char.of_code_exn 255]
+  in
+  let call path =
+    send
+      path
+      bytes
+      (fun result ->
+         match result with
+         | Ok value ->
+           (match String.equal bytes value with
+            | true -> print_endline "preserved"
+            | false -> raise (Failure "changed bytes"))
+         | Error (U.Rejected message) -> print_endline message
+         | Error U.Unknown_endpoint -> print_endline "unknown"
+         | Error _ -> raise (Failure "unexpected reply"))
+  in
+  let _ = call "/echo" in
+  let _ = call "/reject" in
+  let _ = call "/missing" in
+  let cancel = call "/pending" in
+  cancel ();
+  [%expect {|
+    preserved
+    rejected
+    unknown
+    cancel |}]

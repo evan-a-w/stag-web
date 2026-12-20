@@ -1,0 +1,14 @@
+type request
+external schedule : (unit -> unit) -> unit = "stagWebSchedule" [@@js]
+
+external send : string -> string -> (int -> string -> unit) -> request =
+  "stagWebPost" [@@js]
+
+external abort : request -> unit = "stagWebAbort" [@@js]
+
+let post : Http.Rpc_transport.post =
+  fun url body receive ->
+    let handle = send url body receive in
+    fun (_ : unit) -> abort handle
+
+let transport = Http.Rpc_transport.client post

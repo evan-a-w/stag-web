@@ -1,0 +1,17 @@
+module M = Async.Manual
+
+(* One request per invocation. Path on the first line, then the body to EOF. *)
+let respond status body =
+  print_endline (Int.to_string status);
+  print_string body
+
+let run serve =
+  match read_line () with
+  | None -> respond 400 "Missing path"
+  | Some path ->
+    let body = read_all_stdin () in
+    let queue = M.create () in
+    let send = serve (M.schedule queue) in
+    let cancel = Rpc_transport.server send path body respond in
+    M.drain queue;
+    cancel ()

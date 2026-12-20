@@ -1,0 +1,34 @@
+module U = Rpc.Unary
+
+(* The driver reports a transport failure as status zero. *)
+type post = string -> string -> (int -> string -> unit) -> Async.Task.action
+
+let client (post : post) : U.transport =
+  fun path bytes reply ->
+    post
+      path
+      bytes
+      (fun status body ->
+         match status with
+         | 200 -> reply (Ok body)
+         | 400 -> reply (Error (U.Bad_request body))
+         | 404 -> reply (Error U.Unknown_endpoint)
+         | 422 -> reply (Error (U.Rejected body))
+         | 0 -> reply (Error (U.Transport body))
+         | _ ->
+           reply
+             (Error (U.Transport
+                (String.append "HTTP " (Int.to_string status)))))
+
+let server (serve : U.transport) : post =
+  fun path bytes respond ->
+    serve
+      path
+      bytes
+      (fun result ->
+         match result with
+         | Ok data -> respond 200 data
+         | Error U.Unknown_endpoint -> respond 404 "Unknown endpoint"
+         | Error (U.Bad_request _) -> respond 400 "Bad request"
+         | Error (U.Rejected message) -> respond 422 message
+         | Error _ -> respond 500 "Server error")
