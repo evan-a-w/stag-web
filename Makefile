@@ -10,7 +10,7 @@ check: deps
 test: check
 	$(STAG_BUILD) test
 	$(STAG_BUILD) test -js
-	node --test test/host.mjs
+	node --test test/*.mjs
 
 native: check
 	$(STAG_BUILD) test -compiled http_test

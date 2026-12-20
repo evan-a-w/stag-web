@@ -1,0 +1,8 @@
+type handle
+external navigate : string -> unit = "stagWebNavigate" [@@js]
+external watch : (string -> unit) -> handle = "stagWebWatch" [@@js]
+external remove : handle -> unit = "stagWebCancel" [@@js]
+
+let subscribe receive =
+  let handle = watch receive in
+  fun (_ : unit) -> remove handle

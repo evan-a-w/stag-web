@@ -1,0 +1,30 @@
+type handle
+external cancel : handle -> unit = "stagWebCancel" [@@js]
+external frame : (int -> unit) -> handle = "stagWebAnimationFrame" [@@js]
+external copy_text : string -> (bool -> unit) -> handle = "stagWebCopy" [@@js]
+external current_ms : unit -> int = "stagWebDate" [@@js]
+external load : string -> (int -> string -> unit) -> unit = "stagWebLoad" [@@js]
+external store : string -> string -> bool = "stagWebStore" [@@js]
+external remove : string -> bool = "stagWebDelete" [@@js]
+
+let timestamp (_ : unit) = Async.Time.Timestamp.of_unix_ms (current_ms ())
+
+let animation_frame wake =
+  let handle = frame wake in
+  fun (_ : unit) -> cancel handle
+
+let copy text done_ =
+  let handle = copy_text text done_ in
+  fun (_ : unit) -> cancel handle
+
+let get key =
+  let value = Ptr.make (Error "storage unavailable") in
+  load
+    key
+    (fun code bytes ->
+       value.* <-
+         match code with
+         | 0 -> Ok None
+         | 1 -> Ok (Some bytes)
+         | _ -> Error bytes);
+  value.*

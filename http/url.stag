@@ -1,0 +1,127 @@
+module S = Core.String
+
+module B = Core.Buffer
+
+type t = {
+  segments : list[string];
+  query : list[string * option[string]];
+  fragment : option[string];
+}
+
+let encode part =
+  let out = B.create () in
+  S.iter
+    (fun c ->
+       match (Core.Char.is_alphanum c, S.contains "-._~" c) with
+       | true, _ | _, true -> B.add_char out c
+       | _ ->
+         B.add_string out "%";
+         B.add_string
+           out
+           (S.uppercase (Serialization.Hex.encode (Core.Char.to_string c))))
+    part;
+  B.contents out
+
+exception Invalid of string
+
+let decode part =
+  let n = S.length part in
+  let out = B.create () in
+  let loop i =
+    match Int.lt i n with
+    | false ->
+      (let value = B.contents out in
+       match Serialization.Utf8.of_bytes value with
+       | Ok _ -> value
+       | Error e -> raise (Invalid e))
+    | true ->
+      match S.get part i with
+      | '%' ->
+        (match Int.gt (Int.add i 3) n with
+         | true -> raise (Invalid "truncated escape")
+         | false ->
+           match
+             Serialization.Hex.decode (S.lowercase (S.sub part (Int.add i 1) 2))
+           with
+           | Error _ -> raise (Invalid "invalid escape")
+           | Ok bytes ->
+             B.add_string out bytes;
+             loop (Int.add i 3))
+      | c ->
+        B.add_char out c;
+        loop (Int.add i 1)
+  in
+  loop 0
+
+let split part c =
+  match S.index part c with
+  | None -> (part, None)
+  | Some pos ->
+    let start = Int.add pos 1 in
+    (S.sub part 0 pos, Some (S.sub part start (Int.sub (S.length part) start)))
+
+let parse target =
+  let optional part =
+    match part with
+    | Some p -> Some (decode p)
+    | None -> None
+  in
+  let pair field =
+    match split field '=' with name, value -> (decode name, optional value)
+  in
+  let segment raw =
+    match decode raw with
+    | "." | ".." -> raise (Invalid "dot segment")
+    | value -> value
+  in
+  let read (_ : unit) =
+    match split target '#' with
+    | base, fragment ->
+      match split base '?' with
+      | path, search ->
+        let query =
+          match search with
+          | None -> []
+          | Some q -> Core.List.map pair (S.split_on_char '&' q)
+        in
+        match S.split_on_char '/' path with
+        | [""; ""] ->
+          {segments = []; query = query; fragment = optional fragment}
+        | Cons *("", Cons *("", _)) -> raise (Invalid "expected a local path")
+        | Cons *("", parts) ->
+          (match path with
+           | "" -> raise (Invalid "empty path")
+           | _ ->
+             {
+               segments = Core.List.map segment parts;
+               query = query;
+               fragment = optional fragment;
+             })
+        | _ -> raise (Invalid "expected an absolute path")
+  in
+  match read () with
+  | url -> Ok url
+  | exception Invalid text -> Error text
+
+let render (url : t) =
+  let optional prefix part =
+    match part with
+    | None -> ""
+    | Some p -> S.append prefix (encode p)
+  in
+  let pair field =
+    match field with name, value -> S.append (encode name) (optional "=" value)
+  in
+  let query =
+    match url.query with
+    | [] -> ""
+    | fields -> S.append "?" (S.concat "&" (Core.List.map pair fields))
+  in
+  S.concat
+    ""
+    [
+      "/";
+      S.concat "/" (Core.List.map encode url.segments);
+      query;
+      optional "#" url.fragment;
+    ]

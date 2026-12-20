@@ -11,12 +11,25 @@ Neither depends on a frontend framework.
 - `Web.Fetch.transport` supplies the browser implementation. It preserves
   binary data and uses AbortController for cancellation. `Web.Fetch.schedule`
   queues a microtask for Async.
-- `Web.Dom` mounts DOM elements and reuses matching children by position.
+- `Web.Dom` hydrates existing markup and reuses children by key or position.
+  It also supports controlled inputs and form submission.
   The [Vision renderer](https://github.com/evan-a-w/vision) translates a
   view tree into these operations.
 - [browser-host.mjs](web/browser-host.mjs) is an import-map shim for the
   original compiler's unconditional Node imports. It supports programs
   that do not use Node file operations or printing.
+- `Http.Url` parses local paths, query strings and fragments with
+  percent-encoded UTF-8 components. It preserves query order, repeated
+  keys and the distinction between a flag and an empty value.
+- `Http.Message` defines methods, headers and streamed responses.
+  `Web.Fetch.client` returns response metadata and a pull operation.
+  Use `Http.Message.collect` with a byte limit or pull one chunk at a time,
+  closing the response when finished. The RPC POST adapter caps replies at 8 MiB.
+- `Web.Socket` multiplexes requests and typed subscriptions on a single
+  browser WebSocket. `Web.History` provides fragment navigation and
+  change subscriptions. `Web.Browser` exposes local storage, animation
+  frames, clipboard writes and timestamps. `Web.Timer.clock` supplies a
+  monotonic Async clock.
 
 ## Build and test
 
@@ -33,11 +46,24 @@ The browser library requires JavaScript. Native tests cover portable HTTP
 and the JS tests cover Fetch and scheduling. Vision's browser suite exercises
 the DOM bindings with all three backend modes.
 
-## Process adapter
+## Persistent host
 
-[http/node.mjs](http/node.mjs) connects a Node HTTP server to a command
-running `Http.Stdio.run`. It sends one URL line followed by request bytes
-to EOF and expects a decimal status line followed by response bytes.
-The default request limit is 4 KiB and the process timeout is 15 seconds.
-This starts a process per request and drains a manual queue. It suits
-integration testing. A long-running service needs a persistent driver.
+[http/node.mjs](http/node.mjs) connects HTTP and WebSocket requests to
+one long-running command running [Http.Stdio.persistent](http/stdio.stag).
+The [Vision server](https://github.com/evan-a-w/vision/blob/main/demo/server.mjs)
+shows how to attach the HTTP adapter and a no-server WebSocketServer from
+the `ws` package. The hosting application supplies the WebSocket implementation.
+
+A line on the process stream carries an ID, a verb, a path and an optional
+hexadecimal byte string. `P` submits a unary request, `S` subscribes, and
+`C` followed by no arguments cancels. Replies contain the ID, status and
+hexadecimal bytes. Status 206 denotes an ongoing subscription update on
+this transport. The browser socket exchanges JSON arrays with base64 bodies.
+The worker emits a fresh snapshot when a client resubscribes. In-flight
+edits fail on disconnect because their commit status may be unknown.
+
+The host defaults to 4 KiB per request, 512 pending operations per worker,
+64 operations per WebSocket and 30 seconds to receive a first reply. It
+checks the browser origin and disconnects slow sockets. These limits do
+not supply authentication. Deployments must provide access control and
+TLS. Restarting a worker loses any application state kept only in memory.

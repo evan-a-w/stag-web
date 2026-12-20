@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
-import { stagWebSchedule, stagWebPost, stagWebAbort } from "../web/host.mjs";
+import { stagWebSchedule, stagWebFetch, stagWebRead, stagWebAbort } from "../web/host.mjs";
 
 test("schedule yields to the host", async () => {
   const order = [];
@@ -22,14 +22,15 @@ test("Fetch preserves bytes and status", async t => {
     return new Response(options.body, { status: 422 });
   });
   const reply = await new Promise(resolve =>
-    stagWebPost("/example", "\x00\xff", (...args) => resolve(args)));
-  assert.deepEqual(reply, [422n, "\x00\xff"]);
+    stagWebFetch("POST", "/example", "[]", "\x00\xff", (handle, status) =>
+      stagWebRead(handle, (code, chunk) => resolve([status, code, chunk]))));
+  assert.deepEqual(reply, [422n, 1n, "\x00\xff"]);
 });
 
 test("abort suppresses even a response already queued", async t => {
   t.mock.method(globalThis, "fetch", async () => new Response("late"));
   let calls = 0;
-  const handle = stagWebPost("/example", "", () => calls++);
+  const handle = stagWebFetch("POST", "/example", "[]", "", () => calls++);
   stagWebAbort(handle);
   await setImmediate();
   assert(handle.signal.aborted);

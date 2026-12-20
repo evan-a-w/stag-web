@@ -1,0 +1,21 @@
+module U = Http.Url
+
+let%expect_test "component boundaries, repeated fields, flag and empty string" =
+  let show text =
+    match U.parse text with
+    | Ok url -> print_endline (U.render url)
+    | Error e -> print_endline e
+  in
+  show "/";
+  show "/a%2fb/🐈?tag=red&tag=a%26b&flag&empty=#x%20y";
+  show "//example.org";
+  show "/%2E%2E";
+  show "/%xy";
+  show "/x%";
+  [%expect {|
+    /
+    /a%2Fb/%F0%9F%90%88?tag=red&tag=a%26b&flag&empty=#x%20y
+    expected a local path
+    dot segment
+    invalid escape
+    truncated escape |}]

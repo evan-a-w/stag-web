@@ -1,0 +1,14 @@
+type handle
+external now : unit -> int = "stagWebNow" [@@js]
+external after : int -> (unit -> unit) -> handle = "stagWebAfter" [@@js]
+external clear : handle -> unit = "stagWebClear" [@@js]
+
+let clock : Async.Clock.t =
+  let after_ms ms wake =
+    match (Int.lt ms 0, Int.gt ms 2147483647) with
+    | false, false ->
+      let handle = after ms wake in
+      fun (_ : unit) -> clear handle
+    | _ -> raise (Failure "timer delay outside browser range")
+  in
+  {now_ms = now; after_ms = after_ms}

@@ -1,14 +1,87 @@
+module H = Http.Message
+
+module J = Serialization.Json
+
+module T = Async.Task
+
 type request
 external schedule : (unit -> unit) -> unit = "stagWebSchedule" [@@js]
 
-external send : string -> string -> (int -> string -> unit) -> request =
-  "stagWebPost" [@@js]
+external start : string ->
+    string ->
+    string ->
+    string ->
+    (request -> int -> string -> unit) ->
+    request =
+  "stagWebFetch" [@@js]
+
+external read : request -> (int -> string -> unit) -> unit = "stagWebRead"
+  [@@js]
 
 external abort : request -> unit = "stagWebAbort" [@@js]
 
+let headers fields =
+  let pair field = match field with k, v -> J.Array [J.Text k; J.Text v] in
+  J.to_string (J.Array (Core.List.map pair fields))
+
+let parse bytes =
+  let pair field =
+    match field with
+    | J.Array [J.Text k; J.Text v] -> (k, v)
+    | _ -> raise (Failure "invalid header")
+  in
+  match J.parse bytes with
+  | Ok (J.Array fields) -> Core.List.map pair fields
+  | _ -> raise (Failure "invalid headers")
+
+let send method url fields body done_ =
+  let receive handle code bytes =
+    match code with
+    | 0 -> done_ (Error bytes)
+    | status ->
+      let close (_ : unit) = abort handle in
+      let pull reply =
+        read
+          handle
+          (fun kind chunk ->
+             match kind with
+             | 0 -> reply (Ok None)
+             | 1 -> reply (Ok (Some chunk))
+             | _ -> reply (Error chunk));
+        close
+      in
+      let response : H.response = {
+        status = status;
+        response_headers = parse bytes;
+        pull = pull;
+        close = close;
+      } in
+      done_ (Ok response)
+  in
+  let handle = start method url (headers fields) body receive in
+  fun (_ : unit) -> abort handle
+
+let client : H.client =
+  fun req ->
+    send (H.name req.verb) (Http.Url.render req.url) req.headers req.body
+
 let post : Http.Rpc_transport.post =
   fun url body receive ->
-    let handle = send url body receive in
-    fun (_ : unit) -> abort handle
+    let operation =
+      send "POST" url [("Content-Type", "application/octet-stream")] body
+    in
+    let run =
+      fun (_ : unit) =>
+        match yield_from (T.await operation) () with
+        | Error message -> (0, message)
+        | Ok response ->
+          match yield_from (H.collect response 8388608) () with
+          | Error message -> (0, message)
+          | Ok bytes -> (response.status, bytes)
+    in
+    T.start
+      schedule
+      run
+      (fun result -> match result with status, bytes -> receive status bytes)
 
 let transport = Http.Rpc_transport.client post

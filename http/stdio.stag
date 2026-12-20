@@ -15,3 +15,81 @@ let run serve =
     let cancel = Rpc_transport.server send path body respond in
     M.drain queue;
     cancel ()
+
+module Hex = Serialization.Hex
+
+module Map = Core.Map
+
+(* One frame per line. Payloads may contain arbitrary bytes. The supervisor
+   owns IDs and routes terminal responses and subscription updates. *)
+let persistent build =
+  let queue = M.create () in
+  let pending = Ptr.make Map.empty in
+  let remove id = pending.* <- Map.remove String.compare pending.* id in
+  let cancel id =
+    match Map.find String.compare pending.* id with
+    | None -> ()
+    | Some stop ->
+      remove id;
+      stop ()
+  in
+  let write id code body =
+    print_endline (String.concat " " [id; Int.to_string code; Hex.encode body]);
+    flush ()
+  in
+  match build (M.schedule queue) with
+  | service, listen ->
+    let post = Rpc_transport.server service in
+    let request id start =
+      let ended = Ptr.make false in
+      let finish code body =
+        match ended.* with
+        | true -> ()
+        | false ->
+          (match code with
+           | 206 -> ()
+           | _ ->
+             ended.* <- true;
+             remove id);
+          write id code body
+      in
+      let stop = start finish in
+      match ended.* with
+      | true -> ()
+      | false ->
+        let stop_once (_ : unit) =
+          ended.* <- true;
+          stop ()
+        in
+        pending.* <- Map.add String.compare pending.* id stop_once
+    in
+    let handle line =
+      match Core.String.split_on_char ' ' line with
+      | [id; "C"] -> cancel id
+      | [id; "S"; path] ->
+        request
+          id
+          (fun finish ->
+             listen
+               path
+               (fun result ->
+                  match result with
+                  | Ok bytes -> finish 206 bytes
+                  | Error Rpc.Unary.Unknown_endpoint ->
+                    finish 404 "Unknown topic"
+                  | Error _ -> finish 500 "Stream error"))
+      | [id; "P"; path; payload] ->
+        (match Hex.decode payload with
+         | Ok body -> request id (post path body)
+         | Error message -> write id 400 message)
+      | _ -> raise (Failure "Malformed host frame")
+    in
+    let loop (_ : unit) =
+      match read_line () with
+      | None -> Map.iter (fun _ stop -> stop ()) pending.*
+      | Some line ->
+        handle line;
+        M.drain queue;
+        loop ()
+    in
+    loop ()

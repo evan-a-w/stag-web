@@ -1,0 +1,34 @@
+type t
+type handle
+
+external connect : string -> (bool -> unit) -> t = "stagWebConnect" [@@js]
+
+external submit : t ->
+    bool ->
+    string ->
+    string ->
+    (int -> string -> unit) ->
+    handle =
+  "stagWebSubmit" [@@js]
+
+external cancel : handle -> unit = "stagWebCancel" [@@js]
+external close : t -> unit = "stagWebClose" [@@js]
+
+let request socket stream path body receive =
+  let handle = submit socket stream path body receive in
+  fun (_ : unit) -> cancel handle
+
+let transport socket = Http.Rpc_transport.client (request socket false)
+
+let listen socket : Rpc.Stream.transport =
+  fun path receive ->
+    request
+      socket
+      true
+      path
+      ""
+      (fun status bytes ->
+         match status with
+         | 206 -> receive (Ok bytes)
+         | 404 -> receive (Error Rpc.Unary.Unknown_endpoint)
+         | _ -> receive (Error (Rpc.Unary.Transport bytes)))

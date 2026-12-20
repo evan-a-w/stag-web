@@ -9,3 +9,16 @@ external button : node -> string -> (unit -> unit) -> unit = "stagWebButton"
 external group : node -> node = "stagWebGroup" [@@js]
 external remove : node -> unit = "stagWebRemove" [@@js]
 external finish : node -> unit = "stagWebFinish" [@@js]
+
+external block : node -> string -> string -> bool -> node = "stagWebBlock"
+  [@@js]
+
+external form : node -> (unit -> unit) -> node = "stagWebForm" [@@js]
+
+external input : node -> string -> string -> (string -> unit) -> unit =
+  "stagWebInput" [@@js]
+
+external submit : node -> string -> bool -> unit = "stagWebSubmitButton" [@@js]
+
+external styled : node -> string -> node = "stagWebStyled" [@@js]
+external controls : node -> bool -> node = "stagWebControls" [@@js]

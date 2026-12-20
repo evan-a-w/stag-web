@@ -1,0 +1,55 @@
+module T = Async.Task
+
+type verb = Get | Head | Post | Put | Patch | Delete | Options
+type headers = list[string * string]
+type request = {verb : verb; url : Url.t; headers : headers; body : string}
+
+type response = {
+  status : int;
+  response_headers : headers;
+  pull : T.operation[result[option[string], string]];
+  close : T.action;
+}
+
+type client = request -> T.operation[result[response, string]]
+
+let name verb =
+  match verb with
+  | Get -> "GET"
+  | Head -> "HEAD"
+  | Post -> "POST"
+  | Put -> "PUT"
+  | Patch -> "PATCH"
+  | Delete -> "DELETE"
+  | Options -> "OPTIONS"
+
+let values headers name =
+  let wanted = Core.String.lowercase name in
+  Core.List.filter_map
+    (fun field ->
+       match field with
+       | key, value ->
+         match String.equal (Core.String.lowercase key) wanted with
+         | true -> Some value
+         | false -> None)
+    headers
+
+let collect (response : response) limit =
+  fun (_ : unit) =>
+    let out = Core.Buffer.create () in
+    let read (_ : unit) =
+      match yield_from (T.await response.pull) () with
+      | Error text -> Error text
+      | Ok None -> Ok (Core.Buffer.contents out)
+      | Ok (Some chunk) ->
+        match
+          Int.gt (String.length chunk) (Int.sub limit (Core.Buffer.length out))
+        with
+        | true -> Error "response exceeds limit"
+        | false ->
+          Core.Buffer.add_string out chunk;
+          read ()
+    in
+    let result = read () in
+    response.close ();
+    result
